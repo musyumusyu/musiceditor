@@ -1,0 +1,411 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#1b1d23">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="音声エディタ">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<title>ミニ音声エディタ</title>
+<style>
+:root{--bg:#f6f6f4;--fg:#1c1c1a;--mut:#6b6b66;--panel:#fff;--bd:#d8d8d2;--acc:#2f6fed;--accfg:#fff;--wave:#2f6fed;--sel:rgba(47,111,237,.22);--grid:rgba(0,0,0,.09);--bar:rgba(0,0,0,.28);--cur:#e0392b;
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#161616;--fg:#ececea;--mut:#9a9a94;--panel:#202020;--bd:#3a3a38;--acc:#6b9bff;--accfg:#111;--wave:#6b9bff;--sel:rgba(107,155,255,.28);--grid:rgba(255,255,255,.1);--bar:rgba(255,255,255,.32);--cur:#ff6a5c}}
+:root[data-theme="dark"]{--bg:#161616;--fg:#ececea;--mut:#9a9a94;--panel:#202020;--bd:#3a3a38;--acc:#6b9bff;--accfg:#111;--wave:#6b9bff;--sel:rgba(107,155,255,.28);--grid:rgba(255,255,255,.1);--bar:rgba(255,255,255,.32);--cur:#ff6a5c}
+html,body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 -apple-system,"Hiragino Sans","Noto Sans JP",system-ui,sans-serif}
+main{max-width:980px;margin:0 auto;padding:12px;display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
+h1{font-size:17px;margin:0}
+.card{min-width:0;background:var(--panel);border:1px solid var(--bd);border-radius:10px;padding:10px}
+.bar{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+button,select,input{font:inherit;color:var(--fg);background:var(--bg);border:1px solid var(--bd);border-radius:7px;padding:6px 10px}
+button{cursor:pointer}button.p{background:var(--acc);color:var(--accfg);border-color:var(--acc)}
+button:disabled,input:disabled{opacity:.45}
+input[type=number]{width:74px;padding:5px 6px}
+.sm input[type=number]{width:58px}
+label{color:var(--mut);font-size:12px}
+#wrap{overflow-x:auto;border:1px solid var(--bd);border-radius:8px;background:var(--panel)}
+#inner{height:170px}
+canvas{position:sticky;left:0;display:block;height:170px;touch-action:none;cursor:crosshair}
+.row{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:4px 0;border-top:1px dashed var(--bd)}
+.row:first-of-type{border-top:0}.row b{width:52px;font-size:13px}
+.row.ro{opacity:.55}
+#info,#st{color:var(--mut);font-size:12px}
+#tracks{display:flex;flex-direction:column;gap:6px}.tr{display:flex;align-items:center;gap:6px;padding:3px 6px;border-radius:8px;border:1px solid #8884}.tr.on{background:#8882;border-color:#e0392b}.tr .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left}.tr input[type=range]{width:90px}.tr input[type=number]{width:64px}.tr .act{background:#e0392b;color:#fff}
+#pos{flex-basis:100%;font-variant-numeric:tabular-nums;font-size:13px}
+h2{font-size:13px;margin:0 0 6px;color:var(--mut)}
+</style>
+</head>
+<body>
+<main>
+<h1>🎚️ ミニ音声エディタ</h1>
+
+<div class="card bar">
+  <input type="file" id="file" accept=".wav,.mp3,.m4a,audio/*" hidden>
+  <button class="p" onclick="addMode=false;document.getElementById('file').click()">ファイルを開く</button>
+  <button id="play" onclick="togglePlay()">▶ 再生</button>
+  <button onclick="undoOp()" id="undo">元に戻す</button>
+  <span id="info">wav / mp3 / m4a を読み込めます</span>
+  <div id="pos">—</div>
+</div>
+<div class="card" id="tracks" hidden></div>
+
+<div class="card">
+  <div class="bar" style="margin-bottom:6px">
+    <button onclick="zoom(1/1.6)">－</button><button onclick="zoom(1.6)">＋</button>
+    <button onclick="fit()">全体</button><button onclick="zoomV(1.5)">縦＋</button><button onclick="zoomV(1/1.5)">縦－</button><button onclick="resetView()">表示リセット</button>
+    <button onclick="scrollBy2(-1)">◀</button><button onclick="scrollBy2(1)">▶</button>
+    <label>スナップ <select id="snap"><option value="0">なし</option><option value="bar">小節</option><option value="1">拍</option><option value="2">1/2拍</option><option value="4">1/4拍</option></select></label>
+  </div>
+  <div id="wrap"><div id="inner"><canvas id="cv"></canvas></div></div>
+</div>
+
+<div class="card sm">
+  <h2>テンポ・拍子</h2>
+  <div class="bar">
+    <label>BPM <input type="number" id="bpm" value="120" min="1" step="0.01"></label>
+    <label>拍子 <input type="number" id="bpb" value="4" min="1" max="32"> 拍/小節</label>
+    <label>1小節目の開始(秒) <input type="number" id="off" value="0" step="0.001"></label>
+  </div>
+</div>
+
+<div class="card sm">
+  <h2>範囲選択（波形ドラッグでも指定可）</h2>
+  <div class="bar" style="margin-bottom:4px">
+    <label>入力方式 <select id="mode"><option value="se">開始点 ＋ 終了点</option><option value="sl">開始点 ＋ 長さ</option><option value="le">長さ ＋ 終了点</option></select></label>
+    <button onclick="selAll()">全選択</button>
+  </div>
+  <div id="rows"></div>
+  <div style="color:var(--mut);font-size:11px">位置＝小節・拍は1から、1拍＝480ティック。長さ＝小節数・拍数・ティックの経過量。</div>
+</div>
+
+<div class="card bar">
+  <button onclick="op('cut')">カット(削除)</button>
+  <button onclick="op('trim')">選択範囲だけ残す</button>
+  <button onclick="op('silence')">無音化</button>
+  <button onclick="op('fin')">フェードイン</button>
+  <button onclick="op('fout')">フェードアウト</button>
+</div>
+
+<div class="card sm">
+  <h2>書き出し</h2>
+  <div class="bar">
+    <select id="fmt"><option value="wav">WAV</option><option value="mp3">MP3</option><option value="m4a" id="m4aopt">M4A</option></select>
+    <select id="kbps"><option>128</option><option>192</option><option>256</option><option>320</option></select><label>kbps(MP3)</label>
+    <select id="scope"><option value="all">全体</option><option value="sel">選択範囲のみ</option><option value="split">選択の前後で3分割</option></select>
+    <select id="chs"><option value="0">チャンネル: 元のまま</option><option value="2">ステレオ</option><option value="1">モノラル</option></select>
+    <button class="p" id="exp" onclick="doExport()">書き出し</button>
+  </div>
+  <div id="st">書き出しは1つのZIPにまとめて保存されます（この表示環境のダウンロード仕様のため）。M4Aは実時間で変換します。</div>
+</div>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/lamejs/1.2.1/lame.min.js"></script>
+<script>
+const $=id=>document.getElementById(id),TPB=480;
+window.alert=m=>{$('info').textContent=m;$('st').textContent=m};
+let ctx,buf=null,pk=null,selS=0,selE=0,cur=0,pps=100,undo=[],src=null,pT0=0,pFrom=0,pEnd=0,playing=false,name='audio',DL=null;
+(async()=>{try{DL=window.claude&&await claude.use('downloads')}catch(e){}})();
+const bpm=()=>Math.max(1,+$('bpm').value||120),bpb=()=>Math.max(1,Math.round(+$('bpb').value)||4),off=()=>+$('off').value||0,bd=()=>60/bpm();
+const clamp=(v,a,b)=>Math.min(b,Math.max(a,v));
+const m4aMime=()=>window.MediaRecorder&&['audio/mp4;codecs=mp4a.40.2','audio/mp4'].find(m=>MediaRecorder.isTypeSupported(m));
+if(!m4aMime())$('m4aopt').disabled=true;
+
+/* ---- 小節・拍・ティック変換 ---- */
+function t2bbt(t){const tt=Math.round((t-off())/bd()*TPB),per=TPB*bpb(),bar=Math.floor(tt/per),r=tt-bar*per;return[bar+1,Math.floor(r/TPB)+1,r%TPB]}
+function bbt2t(a,b,c){return off()+(((a-1)*bpb()+(b-1))+c/TPB)*bd()}
+function len2bbt(l){const tt=Math.round(l/bd()*TPB),per=TPB*bpb(),bar=Math.floor(tt/per),r=tt-bar*per;return[bar,Math.floor(r/TPB),r%TPB]}
+function bbt2len(a,b,c){return(a*bpb()+b+c/TPB)*bd()}
+
+/* ---- 選択フィールド ---- */
+const ROWS=[['s','開始点'],['e','終了点'],['l','長さ']];
+$('rows').innerHTML=ROWS.map(([k,l])=>`<div class="row" data-k="${k}"><b>${l}</b><input type="number" class="sec" step="0.001"><span>秒</span><input type="number" class="a" step="1"><span>小節</span><input type="number" class="b" step="1"><span>拍</span><input type="number" class="c" step="1"><span>tick</span></div>`).join('');
+const EDIT={se:'se',sl:'sl',le:'le'};
+function updateFields(){
+  const m=$('mode').value;
+  document.querySelectorAll('.row').forEach(r=>{
+    const k=r.dataset.k,v=k=='s'?selS:k=='e'?selE:selE-selS,x=k=='l'?len2bbt(v):t2bbt(v);
+    r.querySelector('.sec').value=v.toFixed(3);r.querySelector('.a').value=x[0];r.querySelector('.b').value=x[1];r.querySelector('.c').value=x[2];
+    const ro=!(k=='s'?m!='le':k=='e'?m!='sl':true)||(k=='l'&&m=='se')||(k=='e'&&m=='sl')||(k=='s'&&m=='le');
+    r.classList.toggle('ro',ro);r.querySelectorAll('input').forEach(i=>i.disabled=ro||!buf);
+  });
+}
+$('rows').addEventListener('change',e=>{
+  if(!buf)return;const r=e.target.closest('.row'),k=r.dataset.k,g=c=>+r.querySelector('.'+c).value||0;
+  const v=e.target.classList.contains('sec')?g('sec'):k=='l'?bbt2len(g('a'),g('b'),g('c')):bbt2t(g('a'),g('b'),g('c'));
+  applySel(k,v);
+});
+function applySel(k,v){
+  const d=buf.duration,m=$('mode').value,L=selE-selS;
+  if(m=='se'){if(k=='s'){selS=clamp(v,0,d);if(selE<selS)selE=selS}else{selE=clamp(v,0,d);if(selS>selE)selS=selE}}
+  else if(m=='sl'){if(k=='s'){selS=clamp(v,0,d);selE=Math.min(d,selS+L)}else selE=Math.min(d,selS+Math.max(0,v))}
+  else{if(k=='e'){selE=clamp(v,0,d);selS=Math.max(0,selE-L)}else selS=Math.max(0,selE-Math.max(0,v))}
+  cur=selS;refresh();
+}
+['mode','bpm','bpb','off'].forEach(i=>$(i).addEventListener('change',refresh));
+function selAll(){if(!buf)return;selS=0;selE=buf.duration;refresh()}
+
+/* ---- 読み込み ---- */
+$('file').onchange=async e=>{
+  const f=e.target.files[0];if(!f)return;const add=addMode&&T.length>0;addMode=false;
+  try{$('info').textContent='読み込み中…';ctx=ctx||new AudioContext();ctx.resume().catch(()=>{});
+    const ab=await new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(r.result);r.onerror=()=>rej(r.error||new Error('ファイルを読めません'));r.readAsArrayBuffer(f)});
+    $('info').textContent='デコード中…';
+    const b=await new Promise((res,rej)=>{const t=setTimeout(()=>rej(new Error('デコードがタイムアウトしました')),30000),ok=x=>{clearTimeout(t);res(x)},ng=x=>{clearTimeout(t);rej(x||new Error('デコードに失敗しました'))};
+      try{const oc=new OfflineAudioContext(2,1,ctx.sampleRate),p=oc.decodeAudioData(ab,ok,ng);if(p&&p.catch)p.catch(ng)}catch(x){ng(x)}});
+    stop();name=f.name.replace(/\.[^.]+$/,'');$('info').textContent='波形を作成中…';await new Promise(r=>setTimeout(r,30));if(add)addTrack(name,b);else{T=[mk(name,b)];ai=0;undo=[];ubytes=0;buf=null;setBuf(b);selS=selE=cur=0;fit();renderTracks()}
+  }catch(err){alert('読み込めませんでした: '+err.message)}
+  e.target.value='';
+};
+function setBuf(b){buf=b;if(T[ai])T[ai].buf=b;peaks();selS=clamp(selS,0,b.duration);selE=clamp(selE,0,b.duration);cur=clamp(cur,0,b.duration);refresh()}
+function peaks(){aDirty=1;saveSoon();
+  const n=Math.ceil(buf.length/256);pk=new Float32Array(n*2);
+  const ch=[...Array(buf.numberOfChannels).keys()].map(c=>buf.getChannelData(c));
+  for(let i=0;i<n;i++){let lo=1,hi=-1;const e=Math.min(buf.length,i*256+256);
+    for(const d of ch)for(let j=i*256;j<e;j+=4){const s=d[j];if(s<lo)lo=s;if(s>hi)hi=s}
+    pk[i*2]=lo;pk[i*2+1]=hi}
+}
+function undoOp(){
+  const e=undo.pop();if(!e)return;ubytes-=e.n;stop();
+  if(e.k=='fx'){const i=T.indexOf(e.tr);if(i<0)return;if(i!=ai){ai=i;buf=T[i].buf;name=T[i].name;renderTracks()}chans(buf).forEach((d,c)=>d.set(e.d[c],e.a))}
+  else if(e.k=='add'){const i=T.indexOf(e.tr);if(i<0)return;T.splice(i,1);T.forEach(x=>{if(x.buf.length>e.n0)x.buf=join(x.buf,[chans(x.buf).map(d=>d.subarray(0,e.n0))])});ai=Math.min(e.pa,T.length-1);buf=T[ai].buf;name=T[ai].name;renderTracks()}
+  else if(e.k=='del'){T.splice(e.idx,0,e.tr);ai=e.idx;buf=T[ai].buf;name=T[ai].name;renderTracks()}
+  else if(e.k=='shift'){const i=T.indexOf(e.tr);if(i<0)return;const t=T[i];t.buf=shiftBuf(t.buf,-e.ds,t.buf.length);
+    if(e.grow)T.forEach(x=>{x.buf=join(x.buf,[chans(x.buf).map(d=>d.subarray(0,x.buf.length-e.grow))])});buf=T[ai].buf;renderTracks()}
+  else if(e.k=='prm'){Object.assign(e.tr,e.p);applyGains();renderTracks();return}
+  else{const N=buf.length;T.forEach((t,i)=>{const C=chans(t.buf),V=(p,q)=>C.map(d=>d.subarray(p,q));t.buf=e.k=='cut'?join(t.buf,[V(0,e.a),e.D[i],V(e.a,N)]):join(t.buf,[e.H[i],V(0,N),e.Q[i]])});buf=T[ai].buf}
+  peaks();
+  if(e.k=='cut'){selS=e.a/buf.sampleRate;selE=(e.a+e.D[0][0].length)/buf.sampleRate}
+  selS=clamp(selS,0,buf.duration);selE=clamp(selE,0,buf.duration);cur=clamp(selS,0,buf.duration);refresh();
+}
+let ubytes=0;
+const chans=b=>[...Array(b.numberOfChannels).keys()].map(c=>b.getChannelData(c));
+function pushU(e){e.n=sz([e.d,e.D,e.H,e.Q])+(e.x||0);undo.push(e);ubytes+=e.n;
+  while(undo.length>1&&(undo.length>50||ubytes>300e6))ubytes-=undo.shift().n}
+const sz=x=>Array.isArray(x)?x.reduce((a,y)=>a+sz(y),0):x instanceof Float32Array?x.length*4:0;
+function join(b,parts){
+  const nc=b.numberOfChannels,n=parts.reduce((a,p)=>a+p[0].length,0),o=new AudioBuffer({numberOfChannels:nc,length:Math.max(1,n),sampleRate:b.sampleRate});
+  for(let c=0;c<nc;c++){const d=o.getChannelData(c);let q=0;for(const p of parts){d.set(p[c],q);q+=p[c].length}}return o}
+
+/* ---- 描画 ---- */
+const wrap=$('wrap'),cv=$('cv'),g=cv.getContext('2d');
+function refresh(){updateFields();draw();saveSoon();
+  $('info').textContent=buf?`${name} ｜ ${buf.duration.toFixed(3)}秒 ｜ ${buf.sampleRate}Hz ｜ ${buf.numberOfChannels}ch`:'wav / mp3 / m4a を読み込めます'}
+function fit(){if(buf){pps=(wrap.clientWidth-2)/buf.duration;wrap.scrollLeft=0;draw()}}
+function zoom(f){if(!buf)return;const w=wrap.clientWidth,c=(wrap.scrollLeft+w/2)/pps;pps=clamp(pps*f,1e-3,3e7/buf.duration);$('inner').style.width=buf.duration*pps+'px';wrap.scrollLeft=c*pps-w/2;draw()}
+function zoomV(f){vz=clamp(vz*f,0.05,10000);draw()}
+function resetView(){vz=1;fit();draw()}
+function zoomAt(f,cx){if(!buf)return;const x=cx-wrap.getBoundingClientRect().left,t=(wrap.scrollLeft+x)/pps;pps=clamp(pps*f,1e-3,3e7/buf.duration);$('inner').style.width=lastIW=buf.duration*pps+'px';wrap.scrollLeft=t*pps-x;draw()}
+wrap.addEventListener('wheel',e=>{if(!buf)return;const k=Math.exp(-e.deltaY*(e.deltaMode?0.05:0.0025));
+  if(e.ctrlKey||e.metaKey){e.preventDefault();zoomAt(k,e.clientX)}else if(e.altKey){e.preventDefault();zoomV(k)}},{passive:false});
+function scrollBy2(d){wrap.scrollLeft+=d*wrap.clientWidth*.8}
+wrap.addEventListener('scroll',draw);window.addEventListener('resize',draw);matchMedia('(prefers-color-scheme:dark)').addEventListener('change',draw);
+let vz=1,dirty=true,raf=0,fd=false,curCol='#e0392b',lastIW='';const bg=document.createElement('canvas'),bgg=bg.getContext('2d');
+function draw(){dirty=true;sched();saveSoon()}
+function sched(){if(!raf)raf=requestAnimationFrame(render)}
+function render(){
+  raf=0;if(fd){fd=false;updateFields()}
+  const w=wrap.clientWidth,h=170,dpr=window.devicePixelRatio||1,W=Math.round(w*dpr),H=Math.round(h*dpr);
+  if(cv.width!=W||cv.height!=H){cv.width=bg.width=W;cv.height=bg.height=H;cv.style.width=w+'px';dirty=true}
+  if(dirty){dirty=false;paint(bgg,w,h,dpr)}
+  g.setTransform(1,0,0,1,0,0);g.clearRect(0,0,W,H);g.drawImage(bg,0,0);
+  if(buf){g.setTransform(dpr,0,0,dpr,0,0);g.strokeStyle=curCol;g.lineWidth=1.5;const cx=Math.round(cur*pps-wrap.scrollLeft)+.5;g.beginPath();g.moveTo(cx,0);g.lineTo(cx,h);g.stroke()}posUpd();
+}
+function paint(g,w,h,dpr){
+  g.setTransform(dpr,0,0,dpr,0,0);g.clearRect(0,0,w,h);
+  const cs=getComputedStyle(document.documentElement),C={},S={getPropertyValue:k=>C[k]??(C[k]=cs.getPropertyValue(k))};curCol=S.getPropertyValue('--cur');
+  if(!buf){g.fillStyle=S.getPropertyValue('--mut');g.font='13px sans-serif';g.fillText('ファイルを開いてください',14,h/2);return}
+  const iw=buf.duration*pps+'px';if(iw!==lastIW){$('inner').style.width=lastIW=iw}
+  const sl=wrap.scrollLeft,sr=buf.sampleRate,X=t=>t*pps-sl;
+  if(selE>selS){g.fillStyle=S.getPropertyValue('--sel');g.fillRect(X(selS),0,Math.max(1,(selE-selS)*pps),h)}
+  const b=bd(),bar=b*bpb(),o=off();
+  if(b*pps>10||bar*pps>6){
+    const k0=Math.floor((sl/pps-o)/b)-1,k1=Math.ceil(((sl+w)/pps-o)/b)+1;g.font='10px sans-serif';
+    for(let k=k0;k<=k1;k++){const t=o+k*b,isBar=((k%bpb())+bpb())%bpb()==0,x=Math.round(X(t))+.5;
+      if(t<0||t>buf.duration)continue;
+      if(!isBar&&b*pps<=10)continue;
+      g.strokeStyle=S.getPropertyValue(isBar?'--bar':'--grid');g.beginPath();g.moveTo(x,isBar?0:12);g.lineTo(x,h);g.stroke();
+      if(isBar&&bar*pps>28){g.fillStyle=S.getPropertyValue('--mut');g.fillText(Math.floor(k/bpb())+1,x+3,10)}}
+  }
+  const mid=h/2,amp=(h/2-6)*vz,chs=[...Array(buf.numberOfChannels).keys()].map(c=>buf.getChannelData(c));
+  g.strokeStyle=S.getPropertyValue('--wave');g.beginPath();
+  for(let x=0;x<w;x++){
+    const i0=Math.floor((sl+x)/pps*sr);if(i0>=buf.length)break;
+    const i1=Math.min(buf.length,Math.max(i0+1,Math.ceil((sl+x+1)/pps*sr)));let lo=1,hi=-1;
+    if(i1-i0>=256){const b0=i0>>8,b1=Math.min(pk.length/2,(i1>>8)+1);for(let j=b0;j<b1;j++){if(pk[j*2]<lo)lo=pk[j*2];if(pk[j*2+1]>hi)hi=pk[j*2+1]}}
+    else for(const d of chs)for(let j=i0;j<i1;j++){const s=d[j];if(s<lo)lo=s;if(s>hi)hi=s}
+    g.moveTo(x+.5,mid-hi*amp);g.lineTo(x+.5,mid-lo*amp-(hi-lo<.01?1:0));
+  }
+  g.stroke();
+}
+
+/* ---- 波形ドラッグ選択 ---- */
+function snapT(t){const v=$('snap').value;if(v=='0')return t;const st=v=='bar'?bd()*bpb():bd()/+v;return off()+Math.round((t-off())/st)*st}
+let anchor=null,moved=false;
+const tAt=e=>clamp(snapT((wrap.scrollLeft+e.clientX-cv.getBoundingClientRect().left)/pps),0,buf.duration);
+const edge=e=>{if(!buf||selE<=selS)return 0;const x=e.clientX-cv.getBoundingClientRect().left,a=selS*pps-wrap.scrollLeft,b=selE*pps-wrap.scrollLeft;return Math.abs(x-a)<10?1:Math.abs(x-b)<10?2:0};
+cv.onpointerdown=e=>{if(!buf)return;cv.setPointerCapture(e.pointerId);const ed=edge(e);if(ed){anchor=ed==1?selE:selS;moved=true}else{anchor=tAt(e);moved=false}};
+cv.onpointermove=e=>{if(anchor==null){cv.style.cursor=edge(e)?'ew-resize':'crosshair';return}const t=tAt(e);if(Math.abs(t-anchor)*pps>3)moved=true;
+  if(moved){selS=Math.min(anchor,t);selE=Math.max(anchor,t);cur=selS;fd=true;draw()}};
+cv.onpointerup=e=>{if(anchor==null)return;if(!moved){selS=selE=cur=anchor}refresh();anchor=null;if(playing)play()};
+
+/* ---- 再生 ---- */
+function togglePlay(){playing?stop():play()}
+function play(){
+  if(!buf)return;ctx=ctx||new AudioContext();ctx.resume();stop();
+  const hasSel=selE-selS>.005;pFrom=hasSel?selS:cur;pEnd=hasSel?selE:buf.duration;if(pFrom>=pEnd)pFrom=0;
+  gains=[];srcs=T.map(t=>{const s=ctx.createBufferSource(),gn=ctx.createGain();s.buffer=t.buf;s.connect(gn);gn.connect(ctx.destination);gains.push(gn);s.start(0,pFrom,pEnd-pFrom);return s});applyGains();
+  const s=srcs[0];s.onended=()=>{if(src===s)stop(true)};src=s;pT0=ctx.currentTime;playing=true;$('play').textContent='■ 停止';if(!tickOn){tickOn=true;requestAnimationFrame(tick)}
+}
+function stop(ended){srcs.forEach(x=>{try{x.stop()}catch(e){}});srcs=[];if(src){const s=src;src=null;s.onended=null;try{s.stop()}catch(e){}}playing=false;$('play').textContent='▶ 再生';if(buf&&!ended)draw()}
+function tick(){
+  if(!playing){tickOn=false;return}cur=Math.min(pEnd,pFrom+ctx.currentTime-pT0);
+  const x=cur*pps-wrap.scrollLeft;if(x>wrap.clientWidth-20||x<0)wrap.scrollLeft=cur*pps-40;
+  sched();requestAnimationFrame(tick);
+}
+document.addEventListener('keydown',e=>{if(e.code=='Space'&&!/INPUT|SELECT|BUTTON/.test(e.target.tagName)){e.preventDefault();togglePlay()}});
+
+/* ---- 編集 ---- */
+function sub(b,a,z){const o=new AudioBuffer({numberOfChannels:b.numberOfChannels,length:Math.max(1,z-a),sampleRate:b.sampleRate});for(let c=0;c<b.numberOfChannels;c++)if(z>a)o.copyToChannel(b.getChannelData(c).subarray(a,z),c);return o}
+function op(kind){
+  if(!buf)return;const sr=buf.sampleRate,N=buf.length,a=Math.round(selS*sr),z=Math.min(N,Math.round(selE*sr));
+  if(z-a<1){alert('範囲を選択してください');return}stop();
+  const CS=T.map(t=>chans(t.buf)),V=(C,p,q)=>C.map(d=>d.subarray(p,q)),K=(C,p,q)=>C.map(d=>d.slice(p,q));
+  if(kind=='trim'){pushU({k:'trim',H:CS.map(C=>K(C,0,a)),Q:CS.map(C=>K(C,z,N))});T.forEach((t,i)=>t.buf=join(t.buf,[V(CS[i],a,z)]));buf=T[ai].buf;peaks();selS=0;selE=buf.duration;cur=0;refresh();return}
+  if(kind=='cut'){
+    if(a<=0&&z>=N){alert('全体は削除できません');return}
+    pushU({k:'cut',a,D:CS.map(C=>K(C,a,z))});T.forEach((t,i)=>t.buf=join(t.buf,[V(CS[i],0,a),V(CS[i],z,N)].filter(q=>q[0].length)));buf=T[ai].buf;peaks();selE=selS=cur=a/sr;refresh();return}
+  const C=CS[ai];pushU({k:'fx',a,d:K(C,a,z),tr:T[ai]});const n=z-a;
+  for(const d of C)for(let i=a;i<z;i++){const t=(i-a)/n;d[i]*=kind=='fin'?t:kind=='fout'?1-t:0}
+  peaks();refresh();
+}
+
+/* ---- 書き出し ---- */
+function toCh(b,n){
+  if(n==b.numberOfChannels)return b;
+  const o=new AudioBuffer({numberOfChannels:n,length:b.length,sampleRate:b.sampleRate});
+  if(n==1){const d=o.getChannelData(0),k=b.numberOfChannels;for(let c=0;c<k;c++){const s=b.getChannelData(c);for(let i=0;i<b.length;i++)d[i]+=s[i]/k}}
+  else for(let c=0;c<n;c++)o.copyToChannel(b.getChannelData(Math.min(c,b.numberOfChannels-1)),c);
+  return o;
+}
+function encWav(b){
+  const ch=b.numberOfChannels,n=b.length,hd=new DataView(new ArrayBuffer(44)),w=(o,t)=>[...t].forEach((c,i)=>hd.setUint8(o+i,c.charCodeAt(0))),pcm=new Int16Array(n*ch);
+  w(0,'RIFF');hd.setUint32(4,36+n*ch*2,true);w(8,'WAVEfmt ');hd.setUint32(16,16,true);hd.setUint16(20,1,true);hd.setUint16(22,ch,true);hd.setUint32(24,b.sampleRate,true);hd.setUint32(28,b.sampleRate*ch*2,true);hd.setUint16(32,ch*2,true);hd.setUint16(34,16,true);w(36,'data');hd.setUint32(40,n*ch*2,true);
+  for(let c=0;c<ch;c++){const d=b.getChannelData(c);for(let i=0,o=c;i<n;i++,o+=ch){const v=clamp(d[i],-1,1);pcm[o]=v<0?v*32768:v*32767}}
+  return new Blob([hd.buffer,pcm],{type:'audio/wav'});
+}
+async function encMp3(b,k,prog){
+  if(!window.lamejs)throw new Error('MP3エンコーダを読み込めていません');
+  const ch=Math.min(2,b.numberOfChannels),enc=new lamejs.Mp3Encoder(ch,b.sampleRate,k),
+  to16=a=>{const o=new Int16Array(a.length);for(let i=0;i<a.length;i++){const v=clamp(a[i],-1,1);o[i]=v<0?v*32768:v*32767}return o},
+  L=to16(b.getChannelData(0)),R=ch>1?to16(b.getChannelData(1)):null,out=[];let t0=performance.now();
+  for(let i=0;i<L.length;i+=1152){const x=ch>1?enc.encodeBuffer(L.subarray(i,i+1152),R.subarray(i,i+1152)):enc.encodeBuffer(L.subarray(i,i+1152));if(x.length)out.push(new Uint8Array(x));
+    if(performance.now()-t0>30){prog&&prog(i/L.length);await new Promise(r=>setTimeout(r));t0=performance.now()}}
+  const f=enc.flush();if(f.length)out.push(new Uint8Array(f));return new Blob(out,{type:'audio/mpeg'});
+}
+function encM4a(b){return new Promise((res,rej)=>{
+  const mt=m4aMime(),c=new AudioContext(),d=c.createMediaStreamDestination(),ch=[];d.channelCount=b.numberOfChannels;const rec=new MediaRecorder(d.stream,{mimeType:mt});
+  rec.ondataavailable=e=>e.data.size&&ch.push(e.data);rec.onstop=()=>{c.close();res(new Blob(ch,{type:'audio/mp4'}))};rec.onerror=rej;
+  const s=c.createBufferSource();s.buffer=b;s.connect(d);s.onended=()=>setTimeout(()=>rec.stop(),300);rec.start();s.start();})}
+const CRC=(()=>{const t=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[n]=c>>>0}return t})();
+const crc32=u=>{let c=~0;for(let i=0;i<u.length;i++)c=CRC[(c^u[i])&255]^(c>>>8);return(~c)>>>0};
+function makeZip(files){
+  const enc=new TextEncoder(),ch=[],cd=[];let off=0;
+  for(const f of files){const n=enc.encode(f.name),c=crc32(f.data),sz=f.data.length,h=new DataView(new ArrayBuffer(30));
+    h.setUint32(0,0x04034b50,true);h.setUint16(4,20,true);h.setUint16(6,0x0800,true);h.setUint16(12,0x21,true);h.setUint32(14,c,true);h.setUint32(18,sz,true);h.setUint32(22,sz,true);h.setUint16(26,n.length,true);
+    ch.push(h.buffer,n,f.data);
+    const d=new DataView(new ArrayBuffer(46));d.setUint32(0,0x02014b50,true);d.setUint16(4,20,true);d.setUint16(6,20,true);d.setUint16(8,0x0800,true);d.setUint16(14,0x21,true);d.setUint32(16,c,true);d.setUint32(20,sz,true);d.setUint32(24,sz,true);d.setUint16(28,n.length,true);d.setUint32(42,off,true);
+    cd.push(d.buffer,n);off+=30+n.length+sz}
+  const e=new DataView(new ArrayBuffer(22));e.setUint32(0,0x06054b50,true);e.setUint16(8,files.length,true);e.setUint16(10,files.length,true);e.setUint32(12,cd.reduce((a,x)=>a+x.byteLength,0),true);e.setUint32(16,off,true);
+  return new Blob([...ch,...cd,e.buffer],{type:'application/zip'});
+}
+async function doExport(){
+  if(!buf)return;stop();const MB=mixBuf(),fmt=$('fmt').value,sc=$('scope').value,sr=buf.sampleRate,a=Math.round(selS*sr),z=Math.round(selE*sr),N=buf.length;
+  let parts=sc=='all'?[[0,N,'']]:sc=='sel'?[[a,z,'_sel']]:[[0,a,'_1'],[a,z,'_2'],[z,N,'_3']];
+  parts=parts.filter(p=>p[1]-p[0]>=1);
+  if(!parts.length){alert('範囲を選択してください');return}
+  $('exp').disabled=true;const out=[];
+  try{
+    for(let i=0;i<parts.length;i++){
+      $('st').textContent=`変換中… ${i+1}/${parts.length}`+(fmt=='m4a'?'（実時間で処理します）':'');
+      await new Promise(r=>setTimeout(r,30));
+      const [p,q,suf]=parts[i],b=toCh(sub(MB,p,q),+$('chs').value||MB.numberOfChannels);
+      const blob=fmt=='wav'?encWav(b):fmt=='mp3'?await encMp3(b,+$('kbps').value,q=>$('st').textContent=`変換中… ${i+1}/${parts.length}（${Math.round(q*100)}%）`):await encM4a(b);
+      out.push({name:name+suf+'.'+fmt,blob});
+    }
+    await deliver(out);
+  }catch(err){$('st').textContent='失敗しました: '+(err.message||err)}
+  $('exp').disabled=false;
+}
+async function deliver(files){
+  if(DL){
+    try{
+      const arr=await Promise.all(files.map(async f=>({name:f.name,data:new Uint8Array(await f.blob.arrayBuffer())})));
+      await DL.save({filename:name+'_export.zip',data:makeZip(arr)});
+      $('st').textContent='保存しました（ZIPを展開すると '+files.map(f=>f.name).join(', ')+'）';return;
+    }catch(e){if(e&&e.code=='declined'){$('st').textContent='保存をキャンセルしました';return}if(e&&e.code!='unavailable'&&e.code!='not_granted'){throw new Error(e.message||e.code)}}
+  }
+  for(const f of files){const u=URL.createObjectURL(f.blob),a=document.createElement('a');a.href=u;a.download=f.name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),4000)}
+  $('st').textContent='ダウンロードしました: '+files.map(f=>f.name).join(', ');
+}
+let T=[],ai=0,addMode=false,srcs=[],gains=[];
+const mk=(n,b)=>({name:n,buf:b,vol:1,mute:false,solo:false}),esc=t=>String(t).replace(/[&<>"]/g,c=>'&#'+c.charCodeAt(0)+';');
+const audible=t=>!t.mute&&(!T.some(x=>x.solo)||t.solo);
+function applyGains(){T.forEach((t,i)=>{if(gains[i])gains[i].gain.value=audible(t)?t.vol:0})}
+function padTo(b,L){if(b.length>=L)return b;const o=new AudioBuffer({numberOfChannels:b.numberOfChannels,length:L,sampleRate:b.sampleRate});for(let c=0;c<b.numberOfChannels;c++)o.copyToChannel(b.getChannelData(c),c);return o}
+const lz=(C,e)=>{const L=C[0].length;let k=0;while(k<L&&C.every(d=>Math.abs(d[e?L-1-k:k])<=1e-4))k++;return k};
+function shiftBuf(b,ds,n){const o=new AudioBuffer({numberOfChannels:b.numberOfChannels,length:n,sampleRate:b.sampleRate});
+  for(let c=0;c<b.numberOfChannels;c++){const s=b.getChannelData(c),from=Math.max(0,-ds),to=Math.min(s.length,n-ds);if(to>from)o.getChannelData(c).set(s.subarray(from,to),from+ds)}return o}
+function shiftTrack(i,dsec){
+  const t=T[i],C=chans(t.buf),L=t.buf.length;let ds=Math.round(dsec*t.buf.sampleRate);
+  if(ds<0)ds=-Math.min(-ds,lz(C,false));if(!ds)return;
+  const n=Math.max(L,L-lz(C,true)+ds),grow=n-L;stop();pushU({k:'shift',tr:t,ds,grow});
+  if(grow)T.forEach(x=>x.buf=padTo(x.buf,n));t.buf=shiftBuf(t.buf,ds,n);buf=T[ai].buf;peaks();renderTracks();refresh()}
+function addTrack(nm,b){stop();const L=Math.max(buf.length,b.length),n0=buf.length,pa=ai;T.forEach(t=>t.buf=padTo(t.buf,L));const nt=mk(nm,padTo(b,L));T.push(nt);pushU({k:'add',tr:nt,n0,pa});ai=T.length-1;buf=T[ai].buf;name=nm;peaks();renderTracks();refresh()}
+function selectTrack(i){if(i==ai)return;ai=i;buf=T[i].buf;name=T[i].name;const d=aDirty;peaks();aDirty=d;renderTracks();refresh()}
+function delTrack(i){if(T.length<2){alert('最後のトラックは削除できません');return}if(!confirm('「'+T[i].name+'」を削除しますか？'))return;stop();const d=T[i];pushU({k:'del',tr:d,idx:i,pa:ai,x:d.buf.length*d.buf.numberOfChannels*4});T.splice(i,1);ai=Math.min(ai>i?ai-1:ai,T.length-1);buf=T[ai].buf;name=T[ai].name;peaks();renderTracks();refresh()}
+function renderTracks(){const el=$('tracks');el.hidden=!T.length;
+  el.innerHTML=T.map((t,i)=>{const st=Math.round(lz(chans(t.buf),false)/t.buf.sampleRate*1000)/1000;return `<div class="tr${i==ai?' on':''}" data-i="${i}"><button class="nm">${esc(t.name)}</button><input type="number" class="st" step="0.01" min="0" value="${st}" title="開始位置(秒)"><input type="range" min="0" max="1.5" step="0.01" value="${t.vol}" title="音量"><button class="m${t.mute?' act':''}">M</button><button class="s${t.solo?' act':''}">S</button><button class="x">×</button></div>`}).join('')+'<button class="add">＋トラック追加（重ねる）</button>'}
+function mixBuf(){const nc=Math.max(...T.map(t=>t.buf.numberOfChannels)),o=new AudioBuffer({numberOfChannels:nc,length:buf.length,sampleRate:buf.sampleRate});
+  for(const t of T){if(!audible(t))continue;const b=t.buf;for(let c=0;c<nc;c++){const s=b.getChannelData(Math.min(c,b.numberOfChannels-1)),d=o.getChannelData(c);for(let i=0;i<s.length;i++)d[i]+=s[i]*t.vol}}return o}
+$('tracks').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
+  if(b.classList.contains('add')){addMode=true;$('file').click();return}
+  const i=+b.closest('.tr').dataset.i,t=T[i];
+  if(b.classList.contains('nm'))selectTrack(i);
+  else if(b.classList.contains('m')){pushU({k:'prm',tr:t,p:{mute:t.mute,solo:t.solo}});t.mute=!t.mute;applyGains();renderTracks();saveSoon()}
+  else if(b.classList.contains('s')){pushU({k:'prm',tr:t,p:{mute:t.mute,solo:t.solo}});t.solo=!t.solo;applyGains();renderTracks();saveSoon()}
+  else if(b.classList.contains('x'))delTrack(i)});
+$('tracks').addEventListener('input',e=>{const r=e.target.closest('.tr');if(!r||e.target.type!='range')return;T[+r.dataset.i].vol=+e.target.value;applyGains();saveSoon()});
+$('tracks').addEventListener('change',e=>{if(!e.target.classList.contains('st'))return;const i=+e.target.closest('.tr').dataset.i,cs=lz(chans(T[i].buf),false)/T[i].buf.sampleRate,v=+e.target.value;if(isNaN(v)){renderTracks();return}shiftTrack(i,Math.max(0,v)-cs);renderTracks()});
+let tickOn=false,sT=0,aDirty=0,ready=false,lastPos='';const pos=$('pos'),SET=['bpm','bpb','off','snap','mode','fmt','kbps','scope','chs'];
+function posUpd(){let t='—';if(buf){const b=t2bbt(cur),m=Math.floor(cur/60);t=`${m}:${(cur-m*60).toFixed(3).padStart(6,'0')} ｜ ${b[0]}小節 ${b[1]}拍 ${String(b[2]).padStart(3,'0')}tick`}if(t!==lastPos)pos.textContent=lastPos=t}
+const DB=()=>new Promise((res,rej)=>{const r=indexedDB.open('mini-audio-editor',1);r.onupgradeneeded=()=>r.result.createObjectStore('k');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
+const dbSet=async(k,v)=>{const d=await DB();return new Promise((res,rej)=>{const t=d.transaction('k','readwrite');t.objectStore('k').put(v,k);t.oncomplete=()=>{d.close();res()};t.onerror=t.onabort=()=>rej(t.error)})};
+const dbGet=async k=>{const d=await DB();return new Promise((res,rej)=>{const r=d.transaction('k').objectStore('k').get(k);r.onsuccess=()=>{d.close();res(r.result)};r.onerror=()=>rej(r.error)})};
+function saveSoon(){if(!ready||!buf)return;clearTimeout(sT);sT=setTimeout(save,800)}
+async function save(){
+  try{const a=aDirty;aDirty=0;if(a)await dbSet('audio',{tracks:T.map(t=>({sr:t.buf.sampleRate,ch:chans(t.buf).map(d=>d.slice())}))});
+    const st={name,ai,tk:T.map(t=>({name:t.name,vol:t.vol,mute:t.mute,solo:t.solo})),selS,selE,cur,pps,vz,sl:wrap.scrollLeft};SET.forEach(k=>st[k]=$(k).value);await dbSet('state',st)}
+  catch(e){aDirty=1;$('st').textContent='自動保存できませんでした（容量不足の可能性）'}
+}
+document.addEventListener('change',saveSoon);
+refresh();
+(async()=>{try{
+  const [au,st]=await Promise.all([dbGet('audio'),dbGet('state')]);
+  const lst=au&&(au.tracks||(au.ch?[{sr:au.sr,ch:au.ch}]:null));
+  if(lst&&lst.length&&st){
+    T=lst.map((x,i)=>{const b=new AudioBuffer({numberOfChannels:x.ch.length,length:x.ch[0].length,sampleRate:x.sr});x.ch.forEach((d,c)=>b.copyToChannel(d,c));const m=(st.tk||[])[i]||{};return{name:m.name||st.name||'audio',buf:b,vol:m.vol??1,mute:!!m.mute,solo:!!m.solo}});
+    ai=clamp(st.ai||0,0,T.length-1);const o=T[ai].buf;renderTracks();
+    SET.forEach(k=>{if(st[k]!=null)$(k).value=st[k]});name=st.name||'audio';setBuf(o);
+    selS=clamp(st.selS||0,0,o.duration);selE=clamp(st.selE||0,0,o.duration);cur=clamp(st.cur||0,0,o.duration);
+    if(st.pps>0)pps=clamp(st.pps,1e-3,3e7/o.duration);vz=st.vz>0?st.vz:1;
+    $('inner').style.width=lastIW=o.duration*pps+'px';wrap.scrollLeft=st.sl||0;refresh();
+    $('info').textContent+=' ｜ 前回の内容を復元しました';
+  }
+}catch(e){}aDirty=0;ready=true})();
+if('serviceWorker' in navigator&&location.protocol.startsWith('http'))navigator.serviceWorker.register('sw.js').catch(()=>{});
+</script>
+</body>
+</html>
